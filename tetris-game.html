@@ -1,0 +1,412 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Simple Tetris with Dark Theme</title>
+<style>
+  body {
+    margin: 0;
+    background-color: #121212;
+    color: #eee;
+    font-family: Arial, sans-serif;
+    text-align: center;
+    user-select: none;
+  }
+  h1 {
+    margin-top: 20px;
+    margin-bottom: 10px;
+    text-shadow: 0 0 5px #00f;
+  }
+  #game-container {
+    display: flex;
+    justify-content: center;
+    align-items: flex-start;
+    gap: 30px;
+    margin-top: 20px;
+  }
+  canvas#tetris {
+    background: #222;
+    border: 3px solid #555;
+    border-radius: 8px;
+    box-shadow: 0 0 15px #00f inset;
+  }
+  canvas#next {
+    background: #222;
+    border: 2px dashed #666;
+    border-radius: 6px;
+    box-shadow: 0 0 8px #00f inset;
+  }
+  #info {
+    color: #ccc;
+    font-size: 1.1rem;
+    width: 150px;
+    user-select: none;
+  }
+  #info div {
+    margin-bottom: 15px;
+  }
+  button {
+    background: #333;
+    color: #eee;
+    border: 2px solid #00a;
+    border-radius: 5px;
+    font-size: 1rem;
+    padding: 8px 20px;
+    cursor: pointer;
+    margin: 5px;
+    transition: background-color 0.3s ease;
+  }
+  button:hover {
+    background: #0055ff;
+    color: #fff;
+  }
+  #controls {
+    margin-top: 20px;
+  }
+  small {
+    color: #888;
+  }
+</style>
+</head>
+<body>
+
+<h1>Simple Tetris</h1>
+<div id="game-container">
+  <canvas id="tetris" width="240" height="400"></canvas>
+  <div id="info">
+    <div><strong>Score:</strong> <span id="score">0</span></div>
+    <div><strong>Level:</strong> <span id="level">1</span></div>
+    <div><strong>Next:</strong></div>
+    <canvas id="next" width="80" height="80"></canvas>
+    <div id="controls">
+      <button id="startBtn">Start</button>
+      <button id="pauseBtn">Pause</button>
+      <button id="resetBtn">Reset</button>
+    </div>
+    <small>
+      Controls:<br />
+      ← Move Left<br />
+      → Move Right<br />
+      ↓ Soft Drop<br />
+      ↑ Rotate<br />
+      P Pause / Resume<br />
+    </small>
+  </div>
+</div>
+
+<script>
+  const canvas = document.getElementById('tetris');
+  const ctx = canvas.getContext('2d');
+  ctx.scale(20, 20);
+
+  const nextCanvas = document.getElementById('next');
+  const nextCtx = nextCanvas.getContext('2d');
+  nextCtx.scale(20, 20);
+
+  const scoreElem = document.getElementById('score');
+  const levelElem = document.getElementById('level');
+  const startBtn = document.getElementById('startBtn');
+  const pauseBtn = document.getElementById('pauseBtn');
+  const resetBtn = document.getElementById('resetBtn');
+
+  const arenaWidth = 12;
+  const arenaHeight = 20;
+
+  function createMatrix(w, h) {
+    const matrix = [];
+    while (h--) {
+      matrix.push(new Array(w).fill(0));
+    }
+    return matrix;
+  }
+
+  const colors = [
+    null,
+    '#FF0D72',
+    '#0DC2FF',
+    '#0DFF72',
+    '#F538FF',
+    '#FF8E0D',
+    '#FFE138',
+    '#3877FF',
+  ];
+
+  const pieces = {
+    'T': [
+      [0,1,0],
+      [1,1,1],
+      [0,0,0],
+    ],
+    'O': [
+      [2,2],
+      [2,2],
+    ],
+    'L': [
+      [0,0,3],
+      [3,3,3],
+      [0,0,0],
+    ],
+    'J': [
+      [4,0,0],
+      [4,4,4],
+      [0,0,0],
+    ],
+    'I': [
+      [0,0,0,0],
+      [5,5,5,5],
+      [0,0,0,0],
+      [0,0,0,0],
+    ],
+    'S': [
+      [0,6,6],
+      [6,6,0],
+      [0,0,0],
+    ],
+    'Z': [
+      [7,7,0],
+      [0,7,7],
+      [0,0,0],
+    ]
+  };
+
+  function createPiece(type) {
+    return pieces[type];
+  }
+
+  function randomPieceType() {
+    const keys = Object.keys(pieces);
+    return keys[Math.floor(Math.random() * keys.length)];
+  }
+
+  const arena = createMatrix(arenaWidth, arenaHeight);
+
+  const player = {
+    pos: {x:0, y:0},
+    matrix: null,
+  };
+
+  let nextPiece = createPiece(randomPieceType());
+  let dropCounter = 0;
+  let dropInterval = 1000;
+  let lastTime = 0;
+  let score = 0;
+  let level = 1;
+  let gameOver = false;
+  let paused = false;
+
+  function collide(arena, player) {
+    const m = player.matrix;
+    const o = player.pos;
+    for(let y=0; y<m.length; ++y){
+      for(let x=0; x<m[y].length; ++x){
+        if(m[y][x] !== 0 && 
+          (arena[y+o.y] && arena[y+o.y][x+o.x]) !== 0){
+            return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  function merge(arena, player) {
+    player.matrix.forEach((row,y) => {
+      row.forEach((value,x) => {
+        if(value !== 0){
+          arena[y + player.pos.y][x + player.pos.x] = value;
+        }
+      });
+    });
+  }
+
+  function arenaSweep() {
+    let rowCount = 0;
+    outer: for(let y = arena.length - 1; y >= 0; --y){
+      for(let x=0; x<arena[y].length; ++x){
+        if(arena[y][x] === 0){
+          continue outer;
+        }
+      }
+      const row = arena.splice(y,1)[0].fill(0);
+      arena.unshift(row);
+      rowCount++;
+      y++;
+    }
+    if(rowCount > 0){
+      score += rowCount * 10 * rowCount;
+      if(score > level * 100){
+        level++;
+        dropInterval *= 0.85;
+        if(dropInterval < 100) dropInterval = 100;
+      }
+      updateScore();
+    }
+  }
+
+  function updateScore(){
+    scoreElem.textContent = score;
+    levelElem.textContent = level;
+  }
+
+  function rotate(matrix, dir) {
+    for(let y=0; y<matrix.length; ++y){
+      for(let x=0; x<y; ++x){
+        [matrix[x][y], matrix[y][x]] = [matrix[y][x], matrix[x][y]];
+      }
+    }
+    if(dir > 0){
+      matrix.forEach(row => row.reverse());
+    } else {
+      matrix.reverse();
+    }
+  }
+
+  function playerReset(){
+    player.matrix = nextPiece;
+    nextPiece = createPiece(randomPieceType());
+    player.pos.y = 0;
+    player.pos.x = ((arenaWidth / 2) | 0) - ((player.matrix[0].length / 2) | 0);
+    if(collide(arena, player)){
+      arena.forEach(row => row.fill(0));
+      score = 0;
+      level = 1;
+      dropInterval = 1000;
+      updateScore();
+      gameOver = true;
+      alert('Game Over! Press Reset to play again.');
+    }
+    drawNext();
+  }
+
+  function playerDrop(){
+    player.pos.y++;
+    if(collide(arena, player)){
+      player.pos.y--;
+      merge(arena, player);
+      arenaSweep();
+      playerReset();
+    }
+    dropCounter = 0;
+  }
+
+  function playerMove(dir){
+    player.pos.x += dir;
+    if(collide(arena, player)){
+      player.pos.x -= dir;
+    }
+  }
+
+  function playerRotate(dir){
+    const pos = player.pos.x;
+    rotate(player.matrix, dir);
+    if(collide(arena, player)){
+      player.pos.x = pos;
+      rotate(player.matrix, -dir);
+    }
+  }
+
+  function drawMatrix(matrix, offset, context){
+    matrix.forEach((row,y) => {
+      row.forEach((value,x) => {
+        if(value !== 0){
+          context.fillStyle = colors[value];
+          context.fillRect(x + offset.x, y + offset.y, 1, 1);
+          context.strokeStyle = '#111';
+          context.lineWidth = 0.1;
+          context.strokeRect(x + offset.x, y + offset.y, 1, 1);
+        }
+      });
+    });
+  }
+
+  function draw(){
+    ctx.fillStyle = '#222';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    drawMatrix(arena, {x:0,y:0}, ctx);
+    drawMatrix(player.matrix, player.pos, ctx);
+  }
+
+  function drawNext(){
+    nextCtx.fillStyle = '#222';
+    nextCtx.fillRect(0, 0, nextCanvas.width, nextCanvas.height);
+    drawMatrix(nextPiece, {x:1,y:1}, nextCtx);
+  }
+
+  function update(time = 0){
+    if(paused || gameOver) return;
+    const deltaTime = time - lastTime;
+    lastTime = time;
+    dropCounter += deltaTime;
+    if(dropCounter > dropInterval){
+      playerDrop();
+    }
+    draw();
+    requestAnimationFrame(update);
+  }
+
+  document.addEventListener('keydown', event => {
+    if(gameOver) return;
+    if(paused && event.key.toLowerCase() !== 'p') return;
+    switch(event.key){
+      case 'ArrowLeft':
+        playerMove(-1);
+        break;
+      case 'ArrowRight':
+        playerMove(1);
+        break;
+      case 'ArrowDown':
+        playerDrop();
+        break;
+      case 'ArrowUp':
+        playerRotate(1);
+        break;
+      case 'p':
+      case 'P':
+        togglePause();
+        break;
+    }
+  });
+
+  function togglePause(){
+    paused = !paused;
+    if(!paused){
+      lastTime = performance.now();
+      update();
+    }
+  }
+
+  startBtn.addEventListener('click', () => {
+    if(gameOver){
+      resetGame();
+    }
+    paused = false;
+    lastTime = performance.now();
+    update();
+  });
+
+  pauseBtn.addEventListener('click', () => {
+    togglePause();
+  });
+
+  resetBtn.addEventListener('click', () => {
+    resetGame();
+  });
+
+  function resetGame(){
+    arena.forEach(row => row.fill(0));
+    score = 0;
+    level = 1;
+    dropInterval = 1000;
+    gameOver = false;
+    playerReset();
+    updateScore();
+    paused = false;
+    lastTime = performance.now();
+    update();
+  }
+
+  resetGame();
+</script>
+
+</body>
+</html>
